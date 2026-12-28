@@ -48,8 +48,8 @@ Passkeys belong to the hostname they were created on, so one made on `tap.blakeb
 ```sh
 npx wrangler login
 npx wrangler d1 create tapjournal            # copy the database_id into wrangler.jsonc
-npx wrangler email sending enable <domain>   # the domain of EMAIL_FROM in wrangler.jsonc; adds DNS records
 npx wrangler secret put BETTER_AUTH_SECRET   # paste the output of: openssl rand -base64 32
+npx wrangler secret put BREVO_API_KEY        # from Brevo: SMTP & API → API keys
 npm run db:migrate:remote
 npm run deploy
 ```
@@ -57,7 +57,8 @@ npm run deploy
 If the Worker deploys automatically from a branch, do every step but the last **before** merging; the automatic
 deploy doesn't run migrations.
 
-Without working email nobody can confirm an address, so set that up first. Changing `BETTER_AUTH_SECRET` later
+Emails are sent through [Brevo](https://www.brevo.com) from `EMAIL_FROM` in `wrangler.jsonc`, whose domain must be
+authenticated in Brevo. Without working email nobody can confirm an address, so set that up first. Changing `BETTER_AUTH_SECRET` later
 signs everyone out.
 
 ### Claiming data from before accounts

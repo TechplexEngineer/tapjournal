@@ -18,18 +18,14 @@
 			"migrations_dir": "migrations"
 		}
 	],
-	// Sender for sign-in emails. The domain must be onboarded to Cloudflare Email Sending.
-	"send_email": [
-		{
-			"name": "EMAIL"
-		}
-	],
 	"vars": {
-		"EMAIL_FROM": "login@tap.blakebourque.com"
+		// Sender for sign-in emails. Its domain must be authenticated in Brevo.
+		"EMAIL_FROM": "login@techplexlabs.com"
 	},
 	"secrets": {
 		"required": [
-			"BETTER_AUTH_SECRET"
+			"BETTER_AUTH_SECRET",
+			"BREVO_API_KEY"
 		]
 	},
 	"workers_dev": true,
