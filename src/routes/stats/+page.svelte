@@ -28,7 +28,7 @@
 			year: startOfYear(now)
 		}[period]
 	);
-	const inPeriod = $derived(store.records.filter((r) => r.timestamp >= periodStart));
+	const inPeriod = $derived(store.mine.filter((r) => r.timestamp >= periodStart));
 	const records = $derived.by(() => {
 		if (!selected) return inPeriod;
 		const ids = descendantIds(store.buttons, selected.id);
@@ -153,7 +153,7 @@
 </div>
 {#if showHelp}
 	<div class="surface p-3 small text-secondary">
-		<p><strong>Total Records</strong> counts taps in the selected period. Groups include all of their subcategories.</p>
+		<p><strong>Total Records</strong> counts your taps in the selected period, not those of people you share a group with. Groups include all of their subcategories.</p>
 		<p><strong>Streak</strong> is the longest run of consecutive days with at least one record, and the day it started.</p>
 		<p><strong>Best Day</strong> is the day with the most records (the most recent one wins ties).</p>
 		<p class="mb-0"><strong>Breakdown</strong> shows how a group's records split across its subcategories. Tap a row to drill in.</p>

@@ -25,7 +25,14 @@
 	"secrets": {
 		"required": [
 			"BETTER_AUTH_SECRET",
-			"BREVO_API_KEY"
+			"BREVO_API_KEY",
+			"VAPID_KEYS"
+		]
+	},
+	// Checks for due reminders. Half-hourly, because some time zones are offset by 30 minutes.
+	"triggers": {
+		"crons": [
+			"*/30 * * * *"
 		]
 	},
 	"workers_dev": true,

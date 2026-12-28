@@ -27,20 +27,20 @@
 		const start = startOfWeek(selected, store.settings.weekStartsOn);
 		return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 	});
-	const daysWithRecords = $derived(new Set(store.records.map((r) => dayKey(r.timestamp))));
+	const daysWithRecords = $derived(new Set(store.mine.map((r) => dayKey(r.timestamp))));
 
 	const sortRecords = (list: TapRecord[]) =>
 		list.toSorted((a, b) => (newestFirst ? b.timestamp - a.timestamp : a.timestamp - b.timestamp));
 
 	const dayRecords = $derived(
-		sortRecords(store.records.filter((r) => r.timestamp >= selected && r.timestamp < addDays(selected, 1)))
+		sortRecords(store.mine.filter((r) => r.timestamp >= selected && r.timestamp < addDays(selected, 1)))
 	);
 
 	const searchResults = $derived.by(() => {
 		const q = query.trim().toLowerCase();
 		if (!q) return [];
 		return sortRecords(
-			store.records.filter((r) =>
+			store.mine.filter((r) =>
 				pathOf(store.byId, r.buttonId).some((b) => b.name.toLowerCase().includes(q))
 			)
 		);

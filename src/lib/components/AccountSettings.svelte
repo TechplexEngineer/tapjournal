@@ -52,6 +52,17 @@
 			await loadPasskeys();
 		});
 
+	const changeName = () =>
+		run(async () => {
+			const name = prompt('Name shown to people you share with', auth.publicName)?.trim().slice(0, 30);
+			if (!name) return;
+			if (name.includes('@')) return 'Use a name rather than an email address.';
+			const res = await authClient.updateUser({ name });
+			if (res.error) return errorText(res.error);
+			await auth.refresh();
+			void store.sync();
+		});
+
 	const emailPasswordLink = () =>
 		run(async () => {
 			const email = auth.user!.email;
@@ -73,6 +84,11 @@
 {#if notice}<div class="alert alert-success rounded-4" role="status">{notice}</div>{/if}
 <div class="list-group mb-4 rounded-4">
 	<div class="list-group-item text-truncate"><i class="bi bi-person-circle me-2"></i> {auth.user?.email}</div>
+	<button class="list-group-item list-group-item-action d-flex" disabled={busy} onclick={changeName}>
+		<i class="bi bi-person-badge me-2"></i>
+		<span class="flex-grow-1">Your name</span>
+		<span class="text-secondary text-truncate">{auth.publicName || 'Not set'}</span>
+	</button>
 	{#each passkeys as p (p.id)}
 		<div class="list-group-item d-flex align-items-center gap-2">
 			<i class="bi bi-fingerprint"></i>

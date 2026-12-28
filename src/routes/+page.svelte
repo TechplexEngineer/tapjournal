@@ -1,13 +1,18 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import Avatar from '#lib/components/Avatar.svelte';
+	import Avatars from '#lib/components/Avatars.svelte';
 	import ButtonEditor from '#lib/components/ButtonEditor.svelte';
-	import { cycleStart, formatHeaderDate, formatTime, relativeShort, startOfDay } from '#lib/date.ts';
+	import ReminderSheet from '#lib/components/ReminderSheet.svelte';
+	import ShareSheet from '#lib/components/ShareSheet.svelte';
+	import { cycleStart, formatDate, formatHeaderDate, formatTime, relativeShort, startOfDay } from '#lib/date.ts';
 	import { useNow } from '#lib/now.svelte.ts';
+	import { dueLabel } from '#lib/reminder.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { gradient, shades, textOn } from '#lib/theme.ts';
 	import { childrenOf, descendantIds, labelOf, pathOf } from '#lib/tree.ts';
-	import type { TapButton } from '#lib/types.ts';
+	import type { TapButton, TapRecord } from '#lib/types.ts';
 
 	const now = useNow();
 
@@ -21,15 +26,12 @@
 	const parent = $derived(parentId ? store.byId.get(parentId) : undefined);
 	const items = $derived(childrenOf(store.buttons, parentId));
 
-	const timesByButton = $derived.by(() => {
-		const map = new Map<string, number[]>();
-		for (const r of store.records) {
-			const list = map.get(r.buttonId);
-			if (list) list.push(r.timestamp);
-			else map.set(r.buttonId, [r.timestamp]);
-		}
-		return map;
-	});
+	let sharingId = $state<string | null>(null);
+	let remindingId = $state<string | null>(null);
+
+	/** Set inside a top-level group, which is what can be shared. */
+	const share = $derived(parentId ? store.shareFor(parentId) : undefined);
+	const canShare = $derived(!!parent && parent.parentId === null);
 
 	/** Count within the button's reset cycle, and last tap, aggregated over subcategories. */
 	function summary(b: TapButton) {
@@ -37,21 +39,37 @@
 		let count = 0;
 		let last = 0;
 		for (const id of descendantIds(store.buttons, b.id)) {
-			for (const t of timesByButton.get(id) ?? []) {
-				if (t >= start) count++;
-				if (t > last) last = t;
+			for (const { timestamp } of store.recordsByButton.get(id) ?? []) {
+				if (timestamp >= start) count++;
+				if (timestamp > last) last = timestamp;
 			}
 		}
 		return { count, last };
 	}
 
-	const todayCount = $derived(store.records.filter((r) => r.timestamp >= startOfDay(now.current)).length);
+	/** What a button's row about its last use shows, for shared buttons and ones with a reminder. */
+	function details(b: TapButton) {
+		const group = store.shareFor(b.id);
+		if (!group && !b.reminder) return null;
+		const last = (store.recordsByButton.get(b.id) ?? []).reduce<TapRecord | undefined>(
+			(best, r) => (!best || r.timestamp > best.timestamp ? r : best),
+			undefined
+		);
+		return { group, last, person: group && last && store.personFor(group, last) };
+	}
+
+	const todayCount = $derived(store.mine.filter((r) => r.timestamp >= startOfDay(now.current)).length);
 	const lastRecord = $derived(
-		store.records.reduce<(typeof store.records)[number] | undefined>(
+		store.mine.reduce<TapRecord | undefined>(
 			(best, r) => (!best || r.timestamp > best.timestamp ? r : best),
 			undefined
 		)
 	);
+
+	/** "5m ago" today, then the date. */
+	function lastDone(t: number) {
+		return t >= startOfDay(now.current) ? relativeShort(t, now.current) : formatDate(t).split(',')[0];
+	}
 
 	function enterGroup(b: TapButton) {
 		goto('/', { shallow: true, state: { groupPath: [...groupPath, b.id] } });
@@ -66,8 +84,9 @@
 		navigator.vibrate?.(15);
 		tappedId = b.id;
 		setTimeout(() => tappedId === b.id && (tappedId = null), 450);
-		// Logged a subcategory: return to the top level, ready for the next tap.
-		if (groupPath.length) setTimeout(() => history.go(-groupPath.length), 250);
+		// Logged a subcategory: return to the top level, ready for the next tap. Shared
+		// groups stay open, to show who did it and what else is due.
+		if (groupPath.length && !share) setTimeout(() => history.go(-groupPath.length), 250);
 	}
 
 	function openEditor(button: TapButton | null) {
@@ -75,6 +94,8 @@
 	}
 
 	function remove(b: TapButton) {
+		const group = store.shares.find((s) => s.rootId === b.id);
+		if (group && !group.mine) return (sharingId = b.id); // They leave it instead.
 		const ids = descendantIds(store.buttons, b.id);
 		const records = store.records.filter((r) => ids.has(r.buttonId)).length;
 		const subs = ids.size - 1;
@@ -82,7 +103,10 @@
 			subs && `${subs} subcategor${subs === 1 ? 'y' : 'ies'}`,
 			records && `${records} record${records === 1 ? '' : 's'}`
 		].filter(Boolean);
-		const msg = `Delete "${b.name}"?` + (details.length ? ` This also deletes ${details.join(' and ')}.` : '');
+		const msg =
+			`Delete "${b.name}"?` +
+			(details.length ? ` This also deletes ${details.join(' and ')}.` : '') +
+			(group ? ' Everyone you share it with loses it too.' : '');
 		if (confirm(msg)) store.deleteButton(b.id);
 	}
 </script>
@@ -116,14 +140,33 @@
 	</button>
 </header>
 
+{#if canShare && parent}
+	<button class="btn border-0 w-100 d-flex align-items-center gap-2 px-0 mb-3 text-start text-secondary" onclick={() => (sharingId = parent.id)}>
+		{#if share}
+			{@const others = share.people.filter((p) => p.active && !store.isMe(p.id)).map((p) => p.name)}
+			<Avatars {share} />
+			<span class="flex-grow-1 text-truncate">{others.length ? `Shared with ${others.join(', ')}` : 'Invite someone'}</span>
+		{:else}
+			<i class="bi bi-people fs-5"></i>
+			<span class="flex-grow-1">Share this group</span>
+		{/if}
+		<i class="bi bi-chevron-right"></i>
+	</button>
+{/if}
+
 {#if items.length}
 	<div class="tap-grid">
 		{#each items as b, i (b.id)}
 			{@const s = summary(b)}
 			{@const kids = childrenOf(store.buttons, b.id).length}
+			{@const group = store.shares.find((g) => g.rootId === b.id)}
+			{@const due = store.dueFor(b, now.current)}
+			{@const overdue = kids ? store.overdueCount(now.current, b.id) : 0}
+			{@const info = kids ? null : details(b)}
 			<div
 				class="tap-card"
 				class:tapped={tappedId === b.id}
+				class:wide={!!group && kids > 0}
 				style:background={gradient(b.color)}
 				style:color={textOn(b.color)}
 				role="button"
@@ -145,13 +188,24 @@
 							<button class="card-icon" aria-label="Edit {b.name}" onclick={(e) => (e.stopPropagation(), openEditor(b))}>
 								<i class="bi bi-pencil"></i>
 							</button>
-							<button class="card-icon" aria-label="Delete {b.name}" onclick={(e) => (e.stopPropagation(), remove(b))}>
-								<i class="bi bi-trash3"></i>
+							<button class="card-icon" aria-label="{group && !group.mine ? 'Leave' : 'Delete'} {b.name}" hidden={!store.canDeleteButton(b.id) && !group} onclick={(e) => (e.stopPropagation(), remove(b))}>
+								<i class="bi {group && !group.mine ? 'bi-box-arrow-right' : 'bi-trash3'}"></i>
 							</button>
 						</div>
 					{:else}
-						<span class="tap-time">{s.last ? relativeShort(s.last, now.current) : ''}</span>
-						{#if s.count}<span class="tap-count">{s.count}</span>{/if}
+						{#if group && kids}<Avatars share={group} />{/if}
+						{#if overdue}
+							<span class="due-pill">{overdue} overdue</span>
+						{:else if due && due.late >= 0}
+							<span class="due-pill">{dueLabel(due)}</span>
+						{:else if due}
+							<span class="tap-time">{dueLabel(due)}</span>
+						{:else if !group && !info}
+							<span class="tap-time">{s.last ? relativeShort(s.last, now.current) : ''}</span>
+						{:else}
+							<span></span>
+						{/if}
+						{#if s.count && !group && !info}<span class="tap-count">{s.count}</span>{/if}
 					{/if}
 				</div>
 				<div class="mt-3">
@@ -162,6 +216,12 @@
 							{kids} option{kids === 1 ? '' : 's'}
 							<i class="bi bi-chevron-right"></i>
 						</div>
+					{:else if info}
+						<a class="tap-info" href="/tile/{b.id}" aria-label="{b.name} history" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
+							{#if info.group && info.person}<Avatar share={info.group} person={info.person} size={24} />{/if}
+							<span class="flex-grow-1 text-truncate">{info.last ? lastDone(info.last.timestamp) : 'Not done yet'}</span>
+							<i class="bi bi-chevron-right"></i>
+						</a>
 					{/if}
 				</div>
 			</div>
@@ -204,4 +264,10 @@
 	button={editor.button}
 	{parentId}
 	onclose={() => (editor = { open: false, button: null })}
+	onreminder={(id) => {
+		editor = { open: false, button: null };
+		remindingId = id;
+	}}
 />
+<ReminderSheet button={(remindingId && store.byId.get(remindingId)) || null} onclose={() => (remindingId = null)} />
+<ShareSheet button={(sharingId && store.byId.get(sharingId)) || null} onclose={() => (sharingId = null)} />

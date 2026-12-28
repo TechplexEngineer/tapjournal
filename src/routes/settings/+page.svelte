@@ -1,7 +1,9 @@
 <script lang="ts">
 	import AccountSettings from '#lib/components/AccountSettings.svelte';
+	import NotificationToggle from '#lib/components/NotificationToggle.svelte';
 	import { dayKey } from '#lib/date.ts';
 	import { parseJournal } from '#lib/ops.ts';
+	import { shareOf } from '#lib/share-id.ts';
 	import { store } from '#lib/store.svelte.ts';
 
 	let fileInput: HTMLInputElement;
@@ -10,14 +12,18 @@
 		const payload = {
 			app: 'tapjournal',
 			exportedAt: new Date().toISOString(),
-			buttons: $state.snapshot(store.buttons),
-			records: $state.snapshot(store.records)
+			// Groups that others share with you are theirs to export.
+			buttons: $state.snapshot(store.buttons).filter((b) => !shareOf(b.id)),
+			records: $state.snapshot(store.records).filter((r) => !shareOf(r.id))
 		};
 		const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
 		const a = Object.assign(document.createElement('a'), { href: url, download: `tapjournal-${dayKey(Date.now())}.json` });
 		a.click();
 		URL.revokeObjectURL(url);
 	}
+
+	/** Added to warnings about deleting things. */
+	const sharedNote = $derived(store.shares.length ? " Shared groups won't change." : '');
 
 	async function importData(file: File | undefined) {
 		if (!file) return;
@@ -29,7 +35,7 @@
 		}
 		fileInput.value = '';
 		if (!data) return alert('That file is not a valid Tap Journal export.');
-		const msg = `Replace everything with ${data.buttons.length} buttons and ${data.records.length} records from this file?`;
+		const msg = `Replace everything with ${data.buttons.length} buttons and ${data.records.length} records from this file?${sharedNote}`;
 		if (confirm(msg)) store.replaceAll(data);
 	}
 </script>
@@ -50,7 +56,7 @@
 		<button class="btn btn-sm btn-outline-secondary rounded-pill text-nowrap" onclick={() => store.sync()}>Sync now</button>
 	</div>
 	<div class="list-group-item text-secondary small">
-		{store.buttons.length} buttons · {store.records.length} records
+		{store.buttons.length} buttons · {store.mine.length} records
 	</div>
 </div>
 
@@ -63,6 +69,7 @@
 			<button class="btn {store.settings.weekStartsOn === 1 ? 'btn-dark' : 'btn-outline-secondary'}" onclick={() => store.updateSettings({ weekStartsOn: 1 })}>Monday</button>
 		</div>
 	</div>
+	<NotificationToggle class="list-group-item" />
 	{#if store.installPrompt}
 		<button class="list-group-item list-group-item-action" onclick={() => store.installPrompt?.prompt()}>
 			<i class="bi bi-phone me-2"></i> Install app on this device
@@ -81,13 +88,13 @@
 	<input bind:this={fileInput} type="file" accept="application/json,.json" hidden onchange={(e) => importData(e.currentTarget.files?.[0])} />
 	<button
 		class="list-group-item list-group-item-action text-danger"
-		onclick={() => confirm('Delete all records? Your buttons are kept.') && store.clearRecords()}
+		onclick={() => confirm(`Delete all records? Your buttons are kept.${sharedNote}`) && store.clearRecords()}
 	>
 		<i class="bi bi-eraser me-2"></i> Delete all records
 	</button>
 	<button
 		class="list-group-item list-group-item-action text-danger"
-		onclick={() => confirm('Delete all buttons and records? This cannot be undone.') && store.replaceAll({ buttons: [], records: [] })}
+		onclick={() => confirm(`Delete all buttons and records? This cannot be undone.${sharedNote}`) && store.replaceAll({ buttons: [], records: [] })}
 	>
 		<i class="bi bi-trash3 me-2"></i> Reset everything
 	</button>

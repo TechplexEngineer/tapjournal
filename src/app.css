@@ -287,3 +287,80 @@ body {
 	max-width: 400px;
 	margin: 8vh auto 0;
 }
+
+/* ---- Shared groups and reminders ---- */
+.tap-card.wide {
+	grid-column: span 2;
+}
+.tap-info {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	min-height: 44px;
+	margin-bottom: -0.7rem;
+	color: inherit;
+	text-decoration: none;
+	font-size: 0.85rem;
+}
+.due-pill {
+	padding: 0.2rem 0.6rem;
+	border-radius: 999px;
+	background: #fff;
+	color: #b91c1c;
+	font-size: 0.8rem;
+	font-weight: 700;
+	white-space: nowrap;
+}
+.avatar {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border-radius: 50%;
+	box-shadow: 0 0 0 2px #fff;
+	color: #fff;
+	font-weight: 700;
+	line-height: 1;
+}
+.avatars {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px;
+}
+.avatars .avatar + .avatar {
+	margin-left: -6px;
+}
+.tabbar-item {
+	position: relative;
+}
+.tabbar-badge {
+	position: absolute;
+	top: 2px;
+	left: calc(50% + 6px);
+	min-width: 18px;
+	height: 18px;
+	padding: 0 4px;
+	border-radius: 9px;
+	background: #dc2626;
+	color: #fff;
+	font-size: 0.7rem;
+	font-weight: 700;
+	line-height: 18px;
+	text-align: center;
+}
+.choice {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.7rem 1rem;
+	border: 1px solid var(--tj-border);
+	border-radius: 18px;
+}
+.choice:has(:checked) {
+	border-color: var(--tj-text);
+	box-shadow: 0 0 0 1px var(--tj-text);
+}
+.form-switch .form-check-input:checked {
+	background-color: #0f766e;
+	border-color: #0f766e;
+}

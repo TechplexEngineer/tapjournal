@@ -1,5 +1,8 @@
+import { parseReminder } from './reminder.ts';
+import { shareOf } from './share-id.ts';
 import { CYCLES, isButtonColor, NAME_MAX } from './theme.ts';
-import type { TapButton, TapRecord } from './types.ts';
+import { descendantIds } from './tree.ts';
+import type { Share, TapButton, TapRecord } from './types.ts';
 
 /**
  * Every change to the journal is expressed as an op. The client applies ops
@@ -11,6 +14,7 @@ export type Op =
 	| { type: 'deleteButtons'; ids: string[] } // must include all descendants
 	| { type: 'upsertRecords'; records: TapRecord[] }
 	| { type: 'deleteRecords'; ids: string[] }
+	// These two are about the user's private journal and leave shared groups alone.
 	| { type: 'clearRecords' }
 	| { type: 'replaceAll'; buttons: TapButton[]; records: TapRecord[] };
 
@@ -19,7 +23,17 @@ export interface Journal {
 	records: TapRecord[];
 }
 
-export function applyOp(data: Journal, op: Op): Journal {
+/** What the server returns and the device caches: own and shared buttons together. */
+export interface JournalData extends Journal {
+	shares: Share[];
+}
+
+/** Every button in a shared group, whoever owns it. */
+export function sharedButtonIds(data: JournalData): Set<string> {
+	return new Set(data.shares.flatMap((s) => [...descendantIds(data.buttons, s.rootId)]));
+}
+
+export function applyOp(data: JournalData, op: Op): JournalData {
 	switch (op.type) {
 		case 'upsertButtons': {
 			const incoming = new Map(op.buttons.map((b) => [b.id, b]));
@@ -30,6 +44,7 @@ export function applyOp(data: Journal, op: Op): Journal {
 		case 'deleteButtons': {
 			const ids = new Set(op.ids);
 			return {
+				shares: data.shares.filter((s) => !ids.has(s.rootId)),
 				buttons: data.buttons.filter((b) => !ids.has(b.id)),
 				records: data.records.filter((r) => !ids.has(r.buttonId))
 			};
@@ -45,10 +60,21 @@ export function applyOp(data: Journal, op: Op): Journal {
 			const ids = new Set(op.ids);
 			return { ...data, records: data.records.filter((r) => !ids.has(r.id)) };
 		}
-		case 'clearRecords':
-			return { ...data, records: [] };
-		case 'replaceAll':
-			return { buttons: op.buttons, records: op.records };
+		case 'clearRecords': {
+			const shared = sharedButtonIds(data);
+			return { ...data, records: data.records.filter((r) => shared.has(r.buttonId)) };
+		}
+		case 'replaceAll': {
+			const shared = sharedButtonIds(data);
+			return {
+				...data,
+				buttons: [...data.buttons.filter((b) => shared.has(b.id)), ...op.buttons.filter((b) => !shared.has(b.id))],
+				records: [
+					...data.records.filter((r) => shared.has(r.buttonId)),
+					...op.records.filter((r) => !shared.has(r.buttonId))
+				]
+			};
+		}
 	}
 }
 
@@ -56,7 +82,7 @@ export function applyOp(data: Journal, op: Op): Journal {
 
 const CYCLE_KEYS = CYCLES.map((c) => c.key) as string[];
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
+const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 96;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 export function parseButton(v: unknown): TapButton | null {
@@ -71,7 +97,8 @@ export function parseButton(v: unknown): TapButton | null {
 		resetCycle: CYCLE_KEYS.includes(v.resetCycle as string) ? (v.resetCycle as TapButton['resetCycle']) : 'daily',
 		parentId: v.parentId,
 		order: isNum(v.order) ? Math.trunc(v.order) : 0,
-		createdAt: isNum(v.createdAt) ? v.createdAt : Date.now()
+		createdAt: isNum(v.createdAt) ? v.createdAt : Date.now(),
+		...(v.reminder !== undefined && { reminder: parseReminder(v.reminder) })
 	};
 }
 
@@ -115,7 +142,8 @@ export function parseJournal(v: unknown): Journal | null {
 	const buttons = parseList(v.buttons, parseButton);
 	const records = parseList(v.records, parseRecord);
 	if (!buttons || !records) return null;
-	const sorted = sortParentsFirst(buttons);
+	// An import can't add to someone else's shared group.
+	const sorted = sortParentsFirst(buttons.filter((b) => !shareOf(b.id)));
 	const known = new Set(sorted.map((b) => b.id));
 	return { buttons: sorted, records: records.filter((r) => known.has(r.buttonId)) };
 }
