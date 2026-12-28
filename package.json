@@ -30,6 +30,8 @@
 		"wrangler": "^4.162.0"
 	},
 	"dependencies": {
+		"@better-auth/passkey": "^1.7.32",
+		"better-auth": "^1.7.32",
 		"bootstrap": "^5.3.9",
 		"bootstrap-icons": "^1.13.2"
 	}

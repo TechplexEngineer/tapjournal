@@ -16,27 +16,57 @@ Built as an installable, offline-capable **PWA** with **SvelteKit 3**, **Bootstr
   single transaction (`src/lib/server/db.ts`). Ops are idempotent (client-generated UUIDs + upserts).
 - `src/service-worker/` — caches the app shell and build assets so the app opens without a network.
 - `migrations/` — D1 schema. Buttons form a tree via `parent_id`; records reference the button tapped.
+- `src/hooks.server.ts`, `src/lib/server/auth.ts` — accounts, using [Better Auth](https://better-auth.com) with
+  its tables in D1. Every journal API call needs a session, and every query is scoped to that user.
+- `src/lib/auth.svelte.ts` — who is signed in, remembered on the device so the app opens offline. If a session
+  expires, unsent changes stay queued until the same user signs in again; signing out clears the device.
 - Date maths (streaks, reset cycles, week start) runs on the client so it uses the device's time zone.
 
 ## Develop
 
 ```sh
 npm install
+cp .dev.vars.example .dev.vars   # then set BETTER_AUTH_SECRET
 npm run db:migrate:local   # create the local D1 database (.wrangler/state)
 npm run dev                # Vite dev server; D1 is emulated locally
 ```
 
 `npm run check` type-checks; `npm run build && npm run preview` runs the production Worker locally.
+Emails aren't really sent locally: `npm run dev` prints their links in the terminal.
+
+## Accounts
+
+People can sign up with an email and password (the address must be confirmed) or just ask for an emailed sign-in
+link. Once signed in, they can add passkeys and set or change a password under _Settings → Account_. Anyone with
+the URL can create an account, but each account only sees its own journal.
+
+Passkeys belong to the hostname they were created on, so one made on `tap.blakebourque.com` won't work on the
+`workers.dev` address.
 
 ## Deploy
 
 ```sh
 npx wrangler login
-npx wrangler d1 create tapjournal       # copy the database_id into wrangler.jsonc
+npx wrangler d1 create tapjournal            # copy the database_id into wrangler.jsonc
+npx wrangler email sending enable <domain>   # the domain of EMAIL_FROM in wrangler.jsonc; adds DNS records
+npx wrangler secret put BETTER_AUTH_SECRET   # paste the output of: openssl rand -base64 32
 npm run db:migrate:remote
 npm run deploy
 ```
 
-**There is no built-in login.** Anyone with the URL can read and write the journal, so put it behind
-[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/)
-(free for personal use) before using it with real data.
+If the Worker deploys automatically from a branch, do every step but the last **before** merging; the automatic
+deploy doesn't run migrations.
+
+Without working email nobody can confirm an address, so set that up first. Changing `BETTER_AUTH_SECRET` later
+signs everyone out.
+
+### Claiming data from before accounts
+
+`0002_auth.sql` replaces the journal tables, so deploy straight after running it: the previous version can't save to
+the new tables. Existing buttons and records are kept but belong to nobody. Sign up in the deployed app, then hand
+them to your account (records follow their buttons):
+
+```sh
+npx wrangler d1 execute tapjournal --remote --command \
+  "UPDATE buttons SET user_id = (SELECT id FROM user WHERE email = 'you@example.com') WHERE user_id = 'legacy'"
+```

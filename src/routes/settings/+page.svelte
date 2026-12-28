@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AccountSettings from '#lib/components/AccountSettings.svelte';
 	import { dayKey } from '#lib/date.ts';
 	import { parseJournal } from '#lib/ops.ts';
 	import { store } from '#lib/store.svelte.ts';
@@ -34,6 +35,8 @@
 </script>
 
 <h1 class="page-title mb-4">Settings</h1>
+
+<AccountSettings />
 
 <h2 class="h6 text-secondary text-uppercase small fw-bold">Sync</h2>
 <div class="list-group mb-4 rounded-4">

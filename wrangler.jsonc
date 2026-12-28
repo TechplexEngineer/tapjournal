@@ -3,7 +3,7 @@
 	"name": "tapjournal",
 	"compatibility_date": "2026-11-25",
 	"compatibility_flags": [
-		"nodejs_als"
+		"nodejs_compat"
 	],
 	"main": ".svelte-kit/cloudflare/_worker.js",
 	"assets": {
@@ -18,6 +18,20 @@
 			"migrations_dir": "migrations"
 		}
 	],
+	// Sender for sign-in emails. The domain must be onboarded to Cloudflare Email Sending.
+	"send_email": [
+		{
+			"name": "EMAIL"
+		}
+	],
+	"vars": {
+		"EMAIL_FROM": "login@tap.blakebourque.com"
+	},
+	"secrets": {
+		"required": [
+			"BETTER_AUTH_SECRET"
+		]
+	},
 	"workers_dev": true,
 	"preview_urls": true
 }

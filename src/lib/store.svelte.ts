@@ -4,6 +4,7 @@ import type { ButtonColor, ResetCycle, Settings, TapButton, TapRecord } from './
 
 const CACHE_KEY = 'tapjournal:data';
 const OUTBOX_KEY = 'tapjournal:outbox';
+const OWNER_KEY = 'tapjournal:owner';
 const SETTINGS_KEY = 'tapjournal:settings';
 
 export interface SaveButtonInput {
@@ -45,15 +46,14 @@ class JournalStore {
 
 	byId = $derived(indexButtons(this.buttons));
 
+	/** Called when the server says the session has ended. */
+	onunauthorized = () => {};
+
+	#userId: string | null = null;
 	#flushing = false;
 
 	init() {
-		const cached = readJson<Journal>(CACHE_KEY, { buttons: [], records: [] });
-		this.buttons = cached.buttons;
-		this.records = cached.records;
-		this.outbox = readJson<Op[]>(OUTBOX_KEY, []);
 		this.settings = { ...this.settings, ...readJson<Partial<Settings>>(SETTINGS_KEY, {}) };
-		this.loaded = true;
 
 		window.addEventListener('beforeinstallprompt', (e) => {
 			e.preventDefault();
@@ -66,7 +66,39 @@ class JournalStore {
 			if (document.visibilityState === 'visible') sync();
 		});
 		setInterval(sync, 60_000);
-		sync();
+	}
+
+	/** Loads this device's copy of the user's journal and starts syncing it. */
+	open(userId: string) {
+		if (this.#userId === userId) return;
+		// Never show or upload what another account left on this device.
+		const owner = localStorage.getItem(OWNER_KEY);
+		if (owner !== null && owner !== userId) this.wipe();
+		localStorage.setItem(OWNER_KEY, userId);
+
+		const cached = readJson<Journal>(CACHE_KEY, { buttons: [], records: [] });
+		this.buttons = cached.buttons;
+		this.records = cached.records;
+		this.outbox = readJson<Op[]>(OUTBOX_KEY, []);
+		this.syncError = null;
+		this.#userId = userId;
+		this.loaded = true;
+		void this.sync();
+	}
+
+	/** Stops syncing. Unsent changes stay on the device for when the same user returns. */
+	close() {
+		this.#userId = null;
+		this.loaded = false;
+		this.buttons = [];
+		this.records = [];
+		this.outbox = [];
+	}
+
+	/** Removes the journal from this device. */
+	wipe() {
+		this.close();
+		for (const key of [CACHE_KEY, OUTBOX_KEY, OWNER_KEY]) localStorage.removeItem(key);
 	}
 
 	#persist() {
@@ -86,7 +118,10 @@ class JournalStore {
 
 	/** Sends queued ops, then pulls the server's copy if nothing is pending. */
 	async sync() {
-		if (this.#flushing) return;
+		const userId = this.#userId;
+		if (!userId || this.#flushing) return;
+		// The account can change while a request is in flight; its result is then not ours to apply.
+		const stale = () => this.#userId !== userId;
 		this.#flushing = true;
 		try {
 			while (this.outbox.length) {
@@ -96,7 +131,10 @@ class JournalStore {
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify(op)
 				});
-				// Any HTTP response means the server has seen the op; only network
+				if (stale()) return;
+				// Signed out: keep the op queued until this user signs in again.
+				if (res.status === 401) return this.onunauthorized();
+				// Any other HTTP response means the server has seen the op; only network
 				// failures (thrown above) keep it queued. Rejected ops are dropped and
 				// the refresh below reconciles local state with the server.
 				if (!res.ok) this.syncError = `Server rejected a change (${res.status})`;
@@ -104,8 +142,11 @@ class JournalStore {
 				this.#persist();
 			}
 			const res = await fetch('/api/data');
+			if (stale()) return;
+			if (res.status === 401) return this.onunauthorized();
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			const data = (await res.json()) as Journal;
+			if (stale()) return;
 			this.online = true;
 			if (!this.outbox.length) {
 				this.buttons = data.buttons;
@@ -116,6 +157,8 @@ class JournalStore {
 			this.online = false;
 		} finally {
 			this.#flushing = false;
+			// Someone else signed in meanwhile, and their first sync was skipped.
+			if (this.#userId && stale()) void this.sync();
 		}
 		// Ops queued while the refresh was in flight still need sending.
 		if (this.online && this.outbox.length) void this.sync();
