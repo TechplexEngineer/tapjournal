@@ -4,19 +4,23 @@
 	import { store } from '../store.svelte.ts';
 	import { childrenOf, descendantIds, labelOf } from '../tree.ts';
 	import { COLOR_KEYS, CYCLES, isCustomColor, NAME_MAX, PALETTE, shades, textOn } from '../theme.ts';
+	import { describeReminder } from '../reminder.ts';
 	import type { ButtonColor, ResetCycle, TapButton } from '../types.ts';
 
 	let {
 		open,
 		button,
 		parentId,
-		onclose
+		onclose,
+		onreminder
 	}: {
 		open: boolean;
 		/** Button being edited, or null to create a new one under `parentId`. */
 		button: TapButton | null;
 		parentId: string | null;
 		onclose: () => void;
+		/** Opens the reminder settings of the button being edited. */
+		onreminder: (id: string) => void;
 	} = $props();
 
 	const SUGGESTIONS = ['Coffee', 'Water', 'Meal', 'Snack', 'Medicine', 'Workout', 'Sleep', 'Bathroom'];
@@ -156,6 +160,17 @@
 			{/each}
 		</div>
 
+		{#if button && !subs.length}
+			<button type="button" class="surface w-100 d-flex align-items-center gap-2 p-3 mt-4 text-start" onclick={() => onreminder(button.id)}>
+				<i class="bi bi-bell"></i>
+				<span class="flex-grow-1">
+					<span class="fw-semibold">Reminder</span>
+					<span class="d-block small text-secondary">{button.reminder ? describeReminder(button.reminder) : 'Off'}</span>
+				</span>
+				<i class="bi bi-chevron-right"></i>
+			</button>
+		{/if}
+
 		<div class="fw-semibold mt-4">Subcategories</div>
 		<div class="small text-secondary mb-2">
 			Optional. A button with subcategories opens them when tapped, and you log one of them —
@@ -165,7 +180,7 @@
 			<div class="input-group mb-2">
 				<span class="input-group-text bg-white"><span class="color-dot" style:background={shades(color).base}></span></span>
 				<input class="form-control" maxlength={NAME_MAX} bind:value={sub.name} aria-label="Subcategory name" />
-				<button type="button" class="btn btn-outline-danger" aria-label="Remove {sub.name}" onclick={() => subs.splice(i, 1)}>
+				<button type="button" class="btn btn-outline-danger" disabled={!!sub.id && !store.canDeleteButton(sub.id)} aria-label="Remove {sub.name}" onclick={() => subs.splice(i, 1)}>
 					<i class="bi bi-x-lg"></i>
 				</button>
 			</div>

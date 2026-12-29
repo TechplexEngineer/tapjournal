@@ -15,6 +15,9 @@
 	let error = $state<string | null>(null);
 	let notice = $state<string | null>(null);
 
+	/** Emailed links come back to the page they were asked for from, such as an invite. */
+	const callbackURL = $derived(page.url.pathname);
+
 	const titles: Record<Mode, string> = { signin: 'Sign in', signup: 'Create account', forgot: 'Reset password' };
 	const passkeys = typeof PublicKeyCredential !== 'undefined';
 
@@ -50,10 +53,10 @@
 
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (mode === 'signin') return run(() => authClient.signIn.email({ email, password, callbackURL: '/' }));
+		if (mode === 'signin') return run(() => authClient.signIn.email({ email, password, callbackURL }));
 		if (mode === 'signup') {
 			return run(
-				() => authClient.signUp.email({ name: email, email, password, callbackURL: '/' }),
+				() => authClient.signUp.email({ name: email, email, password, callbackURL }),
 				`Check ${email} for a link to finish signing up.`
 			);
 		}
@@ -69,7 +72,7 @@
 		// Only the email matters here, so don't make the browser ask for a password.
 		if (!emailInput.reportValidity()) return;
 		return run(
-			() => authClient.signIn.magicLink({ email, callbackURL: '/', errorCallbackURL: '/' }),
+			() => authClient.signIn.magicLink({ email, callbackURL, errorCallbackURL: callbackURL }),
 			`Check ${email} for a sign-in link. It expires in 15 minutes.`
 		);
 	}
@@ -79,7 +82,9 @@
 	<div class="text-center mb-4">
 		<img src="/icon.svg" alt="" width="64" height="64" class="mb-3 rounded-4" />
 		<h1 class="page-title">{titles[mode]}</h1>
-		<div class="text-secondary">Tap Journal</div>
+		<div class="text-secondary">
+			{callbackURL.startsWith('/join/') ? "You've been invited to a shared group" : 'Tap Journal'}
+		</div>
 	</div>
 
 	<div aria-live="polite">

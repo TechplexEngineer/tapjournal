@@ -20,6 +20,8 @@ Built as an installable, offline-capable **PWA** with **SvelteKit 3**, **Bootstr
   its tables in D1. Every journal API call needs a session, and every query is scoped to that user.
 - `src/lib/auth.svelte.ts` — who is signed in, remembered on the device so the app opens offline. If a session
   expires, unsent changes stay queued until the same user signs in again; signing out clears the device.
+- `src/lib/reminder.ts` — due dates, used by both the app and the Worker. `src/lib/server/reminders.ts` sends the
+  notifications from a half-hourly cron trigger, which `vite.config.ts` adds to the generated Worker.
 - Date maths (streaks, reset cycles, week start) runs on the client so it uses the device's time zone.
 
 ## Develop
@@ -31,17 +33,35 @@ npm run db:migrate:local   # create the local D1 database (.wrangler/state)
 npm run dev                # Vite dev server; D1 is emulated locally
 ```
 
-`npm run check` type-checks; `npm run build && npm run preview` runs the production Worker locally.
+`npm test` runs the due-date tests; `npm run check` type-checks; `npm run build && npm run preview` runs the production Worker locally.
 Emails aren't really sent locally: `npm run dev` prints their links in the terminal.
 
 ## Accounts
 
 People can sign up with an email and password (the address must be confirmed) or just ask for an emailed sign-in
 link. Once signed in, they can add passkeys and set or change a password under _Settings → Account_. Anyone with
-the URL can create an account, but each account only sees its own journal.
+the URL can create an account, but each account only sees its own journal and the groups
+shared with it.
 
 Passkeys belong to the hostname they were created on, so one made on `tap.blakebourque.com` won't work on the
 `workers.dev` address.
+
+## Shared groups and reminders
+
+A top-level group can be shared from its page, using single-use invite links. Its buttons and records stay in the
+owner's journal; members read and change them through ids prefixed with the share (`src/lib/share-id.ts`), and
+`src/lib/server/db.ts` checks what they may do:
+
+| | Members | Owner |
+| --- | --- | --- |
+| Log, add and edit buttons, set reminders | ✓ | ✓ |
+| Delete records | their own | any |
+| Delete buttons, invite or remove people, stop sharing | | ✓ |
+
+Any button can have a reminder, shared or not. It is due either a set time after it was last done, or on a fixed
+weekday or date (where doing it early counts for the next one). Notifications go out at 6 PM in the time zone of
+whoever set the reminder, to each device where they were turned on. iPhones and iPads need the app on the Home Screen
+for that.
 
 ## Deploy
 
@@ -50,6 +70,8 @@ npx wrangler login
 npx wrangler d1 create tapjournal            # copy the database_id into wrangler.jsonc
 npx wrangler secret put BETTER_AUTH_SECRET   # paste the output of: openssl rand -base64 32
 npx wrangler secret put BREVO_API_KEY        # from Brevo: SMTP & API → API keys
+npm run vapid                                # generates keys for push notifications…
+npx wrangler secret put VAPID_KEYS           # …paste its output here
 npm run db:migrate:remote
 npm run deploy
 ```
@@ -60,6 +82,8 @@ deploy doesn't run migrations.
 Emails are sent through [Brevo](https://www.brevo.com) from `EMAIL_FROM` in `wrangler.jsonc`, whose domain must be
 authenticated in Brevo. Without working email nobody can confirm an address, so set that up first. Changing `BETTER_AUTH_SECRET` later
 signs everyone out.
+
+Changing `VAPID_KEYS` later means everyone has to turn notifications off and on again.
 
 ### Claiming data from before accounts
 

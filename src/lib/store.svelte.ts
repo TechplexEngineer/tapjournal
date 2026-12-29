@@ -1,6 +1,8 @@
-import { applyOp, type Journal, type Op } from './ops.ts';
-import { childrenOf, descendantIds, indexButtons } from './tree.ts';
-import type { ButtonColor, ResetCycle, Settings, TapButton, TapRecord } from './types.ts';
+import { applyOp, type Journal, type JournalData, type Op } from './ops.ts';
+import { dueStatus, type DueStatus } from './reminder.ts';
+import { scopeId, shareOf } from './share-id.ts';
+import { childrenOf, descendantIds, indexButtons, pathOf } from './tree.ts';
+import type { ButtonColor, Person, Reminder, ResetCycle, Settings, Share, TapButton, TapRecord } from './types.ts';
 
 const CACHE_KEY = 'tapjournal:data';
 const OUTBOX_KEY = 'tapjournal:outbox';
@@ -26,7 +28,8 @@ function readJson<T>(key: string, fallback: T): T {
 	}
 }
 
-const newId = () => crypto.randomUUID();
+/** A new id in the same journal as `near`: a shared group's owner, or the user. */
+const newId = (near: string | null = null) => scopeId(near && shareOf(near), crypto.randomUUID());
 
 /**
  * Client-side journal. All changes apply locally first (so taps are instant and
@@ -35,7 +38,9 @@ const newId = () => crypto.randomUUID();
  */
 class JournalStore {
 	buttons = $state<TapButton[]>([]);
+	/** Everything in the user's journal and the groups shared with them, whoever logged it. */
 	records = $state<TapRecord[]>([]);
+	shares = $state<Share[]>([]);
 	settings = $state<Settings>({ weekStartsOn: 0 });
 	outbox = $state<Op[]>([]);
 	loaded = $state(false);
@@ -45,12 +50,16 @@ class JournalStore {
 	installPrompt = $state<(Event & { prompt(): Promise<void> }) | null>(null);
 
 	byId = $derived(indexButtons(this.buttons));
+	/** The user's own records: what they logged, plus anything left in a group they stopped sharing. */
+	mine = $derived(this.records.filter((r) => this.isMe(r.by) || !this.shareFor(r.buttonId)));
+	recordsByButton = $derived(Map.groupBy(this.records, (r) => r.buttonId));
 
 	/** Called when the server says the session has ended. */
 	onunauthorized = () => {};
 
-	#userId: string | null = null;
+	#userId = $state<string | null>(null);
 	#flushing = false;
+	#syncAgain = false;
 
 	init() {
 		this.settings = { ...this.settings, ...readJson<Partial<Settings>>(SETTINGS_KEY, {}) };
@@ -76,9 +85,8 @@ class JournalStore {
 		if (owner !== null && owner !== userId) this.wipe();
 		localStorage.setItem(OWNER_KEY, userId);
 
-		const cached = readJson<Journal>(CACHE_KEY, { buttons: [], records: [] });
-		this.buttons = cached.buttons;
-		this.records = cached.records;
+		const cached = readJson<Journal & Partial<JournalData>>(CACHE_KEY, { buttons: [], records: [] });
+		this.#show({ shares: [], ...cached });
 		this.outbox = readJson<Op[]>(OUTBOX_KEY, []);
 		this.syncError = null;
 		this.#userId = userId;
@@ -90,8 +98,7 @@ class JournalStore {
 	close() {
 		this.#userId = null;
 		this.loaded = false;
-		this.buttons = [];
-		this.records = [];
+		this.#show({ buttons: [], records: [], shares: [] });
 		this.outbox = [];
 	}
 
@@ -101,16 +108,22 @@ class JournalStore {
 		for (const key of [CACHE_KEY, OUTBOX_KEY, OWNER_KEY]) localStorage.removeItem(key);
 	}
 
+	#show(data: JournalData) {
+		this.buttons = data.buttons;
+		this.records = data.records;
+		this.shares = data.shares;
+	}
+
 	#persist() {
-		localStorage.setItem(CACHE_KEY, JSON.stringify({ buttons: this.buttons, records: this.records }));
+		const data: JournalData = { buttons: this.buttons, records: this.records, shares: this.shares };
+		localStorage.setItem(CACHE_KEY, JSON.stringify(data));
 		localStorage.setItem(OUTBOX_KEY, JSON.stringify(this.outbox));
 	}
 
 	#dispatch(...ops: Op[]) {
-		let data: Journal = { buttons: this.buttons, records: this.records };
+		let data: JournalData = { buttons: this.buttons, records: this.records, shares: this.shares };
 		for (const op of ops) data = applyOp(data, op);
-		this.buttons = data.buttons;
-		this.records = data.records;
+		this.#show(data);
 		this.outbox = [...this.outbox, ...ops];
 		this.#persist();
 		void this.sync();
@@ -119,7 +132,11 @@ class JournalStore {
 	/** Sends queued ops, then pulls the server's copy if nothing is pending. */
 	async sync() {
 		const userId = this.#userId;
-		if (!userId || this.#flushing) return;
+		if (!userId) return;
+		if (this.#flushing) {
+			this.#syncAgain = true;
+			return;
+		}
 		// The account can change while a request is in flight; its result is then not ours to apply.
 		const stale = () => this.#userId !== userId;
 		this.#flushing = true;
@@ -145,33 +162,96 @@ class JournalStore {
 			if (stale()) return;
 			if (res.status === 401) return this.onunauthorized();
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const data = (await res.json()) as Journal;
+			const data = (await res.json()) as JournalData;
 			if (stale()) return;
 			this.online = true;
 			if (!this.outbox.length) {
-				this.buttons = data.buttons;
-				this.records = data.records;
+				this.#show(data);
 				this.#persist();
 			}
 		} catch {
 			this.online = false;
 		} finally {
 			this.#flushing = false;
-			// Someone else signed in meanwhile, and their first sync was skipped.
-			if (this.#userId && stale()) void this.sync();
+			// Something changed meanwhile: another request to sync, or a different user signed in.
+			const again = this.#syncAgain || stale();
+			this.#syncAgain = false;
+			if (again && this.#userId) void this.sync();
 		}
 		// Ops queued while the refresh was in flight still need sending.
 		if (this.online && this.outbox.length) void this.sync();
 	}
 
-	// --- records ---
+	// --- shared groups ---
 
-	tap(buttonId: string) {
-		this.addRecord(buttonId, Date.now());
+	isMe(userId: string | undefined) {
+		return !userId || userId === this.#userId;
 	}
 
-	addRecord(buttonId: string, timestamp: number) {
-		this.#dispatch({ type: 'upsertRecords', records: [{ id: newId(), buttonId, timestamp }] });
+	/** The shared group a button is in, if any. */
+	shareFor(buttonId: string): Share | undefined {
+		const root = pathOf(this.byId, buttonId)[0];
+		return root && this.shares.find((s) => s.rootId === root.id);
+	}
+
+	/** Who logged a record, for display. */
+	personFor(share: Share, r: TapRecord): Person {
+		const id = r.by ?? this.#userId ?? '';
+		const person = share.people.find((p) => p.id === id) ?? { id, name: 'Former member', owner: false, active: false };
+		return this.isMe(id) ? { ...person, name: 'You' } : person;
+	}
+
+	/** Only a group's owner can delete its buttons. */
+	canDeleteButton(id: string) {
+		return !shareOf(id);
+	}
+
+	/** People delete what they logged; a group's owner can delete anything in it. */
+	canDeleteRecord(r: TapRecord) {
+		return !shareOf(r.id) || this.isMe(r.by);
+	}
+
+	// --- reminders ---
+
+	dueFor(b: TapButton, now: number): DueStatus | null {
+		if (!b.reminder) return null;
+		return dueStatus(b.reminder, (this.recordsByButton.get(b.id) ?? []).map((r) => r.timestamp), now);
+	}
+
+	/** How many overdue buttons are waiting on the user, at or beneath `id` (default: everywhere). */
+	overdueCount(now: number, id?: string): number {
+		const ids = id ? descendantIds(this.buttons, id) : null;
+		return this.buttons.filter(
+			(b) =>
+				b.reminder &&
+				(!ids || ids.has(b.id)) &&
+				(!b.reminder.only || this.isMe(b.reminder.only)) &&
+				this.dueFor(b, now)!.late > 0
+		).length;
+	}
+
+	/** `only` is resolved to the user here, so callers just say whether it is for them alone. */
+	setReminder(id: string, reminder: Omit<Reminder, 'only'> | null, onlyMe = false) {
+		const button = this.byId.get(id);
+		if (!button) return;
+		const only = onlyMe ? this.#userId : null;
+		this.#dispatch({
+			type: 'upsertButtons',
+			buttons: [{ ...$state.snapshot(button), reminder: reminder && { ...reminder, only } }]
+		});
+	}
+
+	// --- records ---
+
+	/** Returns the new record's id. */
+	tap(buttonId: string): string {
+		return this.addRecord(buttonId, Date.now());
+	}
+
+	addRecord(buttonId: string, timestamp: number): string {
+		const id = newId(buttonId);
+		this.#dispatch({ type: 'upsertRecords', records: [{ id, buttonId, timestamp, by: this.#userId ?? undefined }] });
+		return id;
 	}
 
 	deleteRecords(ids: string[]) {
@@ -190,7 +270,7 @@ class JournalStore {
 
 	saveButton(input: SaveButtonInput): string {
 		const existing = input.id ? this.byId.get(input.id) : undefined;
-		const id = existing?.id ?? newId();
+		const id = existing?.id ?? newId(input.parentId);
 		const now = Date.now();
 		const siblings = childrenOf(this.buttons, input.parentId);
 		const button: TapButton = {
@@ -200,7 +280,8 @@ class JournalStore {
 			resetCycle: input.resetCycle,
 			parentId: input.parentId,
 			order: existing?.order ?? Math.max(-1, ...siblings.map((b) => b.order)) + 1,
-			createdAt: existing?.createdAt ?? now
+			createdAt: existing?.createdAt ?? now,
+			reminder: existing?.reminder ?? null
 		};
 
 		const ops: Op[] = [];
@@ -216,17 +297,22 @@ class JournalStore {
 			input.children.forEach((c, order) => {
 				const prev = c.id ? this.byId.get(c.id) : undefined;
 				upserts.push({
-					id: prev?.id ?? newId(),
+					id: prev?.id ?? newId(id),
 					name: c.name,
 					// Subcategories that matched the parent's colour keep following it.
 					color: !prev || prev.color === existing?.color ? input.color : prev.color,
 					resetCycle: prev?.resetCycle ?? input.resetCycle,
 					parentId: id,
 					order,
-					createdAt: prev?.createdAt ?? now
+					createdAt: prev?.createdAt ?? now,
+					reminder: prev?.reminder ?? null
 				});
 			});
 		}
+		// Groups are opened rather than logged, so a reminder on one could never be cleared.
+		if (input.children?.length) button.reminder = null;
+		const parent = input.parentId ? this.byId.get(input.parentId) : undefined;
+		if (parent?.reminder) upserts.push({ ...$state.snapshot(parent), reminder: null });
 		ops.push({ type: 'upsertButtons', buttons: upserts });
 		this.#dispatch(...ops);
 		return id;

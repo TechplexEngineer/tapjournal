@@ -17,6 +17,8 @@
 		"gen": "wrangler types --include-main-module=false",
 		"db:migrate:local": "wrangler d1 migrations apply tapjournal --local",
 		"db:migrate:remote": "wrangler d1 migrations apply tapjournal --remote",
+		"test": "node --test \"src/**/*.test.ts\"",
+		"vapid": "node scripts/vapid.mjs",
 		"deploy": "npm run build && wrangler deploy"
 	},
 	"devDependencies": {
@@ -31,6 +33,7 @@
 	},
 	"dependencies": {
 		"@better-auth/passkey": "^1.7.32",
+		"@block65/webcrypto-web-push": "^2.0.0",
 		"better-auth": "^1.7.32",
 		"bootstrap": "^5.3.9",
 		"bootstrap-icons": "^1.13.2"

@@ -1,6 +1,7 @@
 import { passkeyClient } from '@better-auth/passkey/client';
 import { createAuthClient } from 'better-auth/client';
 import { magicLinkClient } from 'better-auth/client/plugins';
+import { disablePush } from './push.ts';
 import { store } from './store.svelte.ts';
 
 const USER_KEY = 'tapjournal:user';
@@ -8,6 +9,8 @@ const USER_KEY = 'tapjournal:user';
 export interface AuthUser {
 	id: string;
 	email: string;
+	/** Shown to people they share with. Starts out as their email, or empty. */
+	name?: string;
 }
 
 export const authClient = createAuthClient({ plugins: [magicLinkClient(), passkeyClient()] });
@@ -40,11 +43,19 @@ class Auth {
 	async refresh() {
 		// Resolves with an error for HTTP failures but throws when offline.
 		const { data, error } = await authClient.getSession().catch((error) => ({ data: null, error }));
-		if (!error) this.#set(data ? { id: data.user.id, email: data.user.email } : null);
+		if (!error) this.#set(data ? { id: data.user.id, email: data.user.email, name: data.user.name } : null);
+	}
+
+	/** The name others see, or '' if they haven't chosen one yet. */
+	get publicName() {
+		const name = this.user?.name ?? '';
+		return name.includes('@') ? '' : name;
 	}
 
 	/** Returns an error message, or null once signed out. */
 	async signOut(): Promise<string | null> {
+		// Needs the session, so it comes first. Offline, signing out fails below anyway.
+		await disablePush().catch(() => {});
 		// The local copy may only go once the server has ended the session.
 		const { error } = await authClient.signOut();
 		if (error) return errorText(error);
